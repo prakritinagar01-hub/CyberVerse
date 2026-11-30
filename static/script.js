@@ -145,8 +145,9 @@ if (editEmailField) {
             location.reload();
 
         } catch (error) {
-            showAuthMessage("Server connection failed.");
-        }
+    console.error("LOGIN ERROR:", error);
+    showAuthMessage("Login error: " + error.message);
+}
     });
     }
     if (signupForm) {
