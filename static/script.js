@@ -3514,3 +3514,35 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
 });
+// ======================================
+// LOGOUT BUTTON
+// ======================================
+
+document.addEventListener("DOMContentLoaded", () => {
+    const logoutBtn = document.getElementById("logoutBtn");
+
+    if (!logoutBtn) return;
+
+    logoutBtn.addEventListener("click", async () => {
+        logoutBtn.disabled = true;
+
+        try {
+            const response = await fetch("/logout", {
+                method: "POST"
+            });
+
+            const data = await response.json();
+
+            if (!response.ok || !data.success) {
+                throw new Error("Logout failed.");
+            }
+
+            window.location.reload();
+
+        } catch (error) {
+            console.error("Logout Error:", error);
+            alert("Logout failed. Please try again.");
+            logoutBtn.disabled = false;
+        }
+    });
+});
