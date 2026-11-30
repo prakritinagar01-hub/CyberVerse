@@ -3524,6 +3524,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!logoutBtn) return;
 
     logoutBtn.addEventListener("click", async () => {
+        console.log("LOGOUT BUTTON CLICKED");
         logoutBtn.disabled = true;
 
         try {
