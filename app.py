@@ -62,6 +62,15 @@ load_dotenv()
 
 app = Flask(__name__)
 limiter = Limiter(
+    @app.errorhandler(429)
+def handle_rate_limit(error):
+    response = jsonify({
+        "success": False,
+        "error": "rate_limit_exceeded",
+        "message": "Too many requests. Please wait before trying again."
+    })
+    response.status_code = 429
+    return response
     get_remote_address,
     app=app,
     default_limits=[]
