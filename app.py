@@ -1069,11 +1069,7 @@ def login():
         user and check_password_hash(user["password_hash"], password)
     )
 
-    print(
-        "LOGIN_DIAGNOSTIC:",
-        "USER_FOUND =", bool(user),
-        "PASSWORD_MATCHES =", password_matches
-    )
+    
 
     if not user or not password_matches:
         return jsonify({
