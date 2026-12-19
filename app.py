@@ -1049,9 +1049,9 @@ def login():
         }), 400
     if len(password) > 256:
         return jsonify({
-        "success": False,
-        "message": "Invalid username or password."
-    }), 400
+            "success": False,
+            "message": "Invalid username or password."
+        }), 400
 
     # Fetch user safely
     conn = get_db()
@@ -1065,16 +1065,24 @@ def login():
     finally:
         conn.close()
 
-    if not user or not check_password_hash(user["password_hash"], password):
+    password_matches = bool(
+        user and check_password_hash(user["password_hash"], password)
+    )
+
+    print(
+        "LOGIN_DIAGNOSTIC:",
+        "USER_FOUND =", bool(user),
+        "PASSWORD_MATCHES =", password_matches
+    )
+
+    if not user or not password_matches:
         return jsonify({
             "success": False,
             "message": "Invalid username/email or password."
         }), 401
 
-    
-
     # Restore old history for the first account
-        # Restore legacy history only once
+    # Restore legacy history only once
     conn = get_db()
 
     try:
