@@ -61,8 +61,14 @@ from werkzeug.security import generate_password_hash, check_password_hash
 load_dotenv()
 
 app = Flask(__name__)
+
 limiter = Limiter(
-    @app.errorhandler(429)
+    get_remote_address,
+    app=app,
+    default_limits=[]
+)
+
+@app.errorhandler(429)
 def handle_rate_limit(error):
     response = jsonify({
         "success": False,
@@ -71,10 +77,6 @@ def handle_rate_limit(error):
     })
     response.status_code = 429
     return response
-    get_remote_address,
-    app=app,
-    default_limits=[]
-)
 app.secret_key = os.getenv("FLASK_SECRET_KEY")
 
 if not app.secret_key:
