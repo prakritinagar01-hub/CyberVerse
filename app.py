@@ -4,7 +4,8 @@ import json
 import os
 import random
 import re
-import sqlite3
+import psycopg
+from psycopg.rows import dict_row
 from datetime import datetime, timedelta
 from io import StringIO
 def sanitize_csv_value(value):
@@ -107,7 +108,7 @@ def handle_rate_limit(error):
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_MODEL = "openai/gpt-oss-20b"
-DATABASE = "cyberverse.db"
+DATABASE_URL = os.getenv("DATABASE_URL")
 
 
 def groq_generate(prompt, temperature=0.2, max_tokens=3000, timeout=120):
@@ -185,9 +186,13 @@ def get_json_object():
 
 
 def get_db():
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
-    return conn
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL is missing from environment.")
+
+    return psycopg.connect(
+        DATABASE_URL,
+        row_factory=dict_row
+    )
 
 
 def init_db():
@@ -344,8 +349,8 @@ def init_db():
                     if safe_url != row["url"]:
                         conn.execute("""
                             UPDATE url_scan_history
-                            SET url = ?
-                            WHERE id = ?
+                            SET url = %s
+                            WHERE id = %s
                         """, (safe_url, row["id"]))
 
                 except (ValueError, TypeError):
@@ -362,7 +367,7 @@ def init_db():
         conn.close()
 
 
-init_db()
+# init_db()  # Neon tables already created
 
 def save_scan(message, result):
     user_id = session.get("user_id")
@@ -378,7 +383,7 @@ def save_scan(message, result):
             (message, score, risk, warnings, advice,
              confidence, explanation, ai_score, rule_score,
              scanned_at, user_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """, (
             message,
             result["score"],
@@ -396,7 +401,7 @@ def save_scan(message, result):
         conn.commit()
         return True
 
-    except sqlite3.Error as error:
+    except psycopg.Error as error:
         conn.rollback()
         print("SAVE SCAN DATABASE ERROR:", repr(error))
         return False
@@ -443,7 +448,7 @@ def save_url_scan(url, result):
         conn.execute("""
             INSERT INTO url_scan_history
             (url, score, risk, warnings, advice, scanned_at, user_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
         """, (
             url,
             result["score"],
@@ -457,14 +462,14 @@ def save_url_scan(url, result):
         conn.commit()
         saved_url = conn.execute("""
             SELECT url FROM url_scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
             ORDER BY id DESC
             LIMIT 1
         """, (user_id,)).fetchone()
 
         return True
 
-    except sqlite3.Error as error:
+    except psycopg.Error as error:
         conn.rollback()
         print("SAVE URL SCAN DATABASE ERROR:", repr(error))
         return False
@@ -1007,12 +1012,12 @@ def signup():
     try:
         conn.execute("""
             INSERT INTO users (username, email, password_hash)
-            VALUES (?, ?, ?)
+            VALUES (%s, %s, %s)
         """, (username, email, password_hash))
 
         conn.commit()
 
-    except sqlite3.IntegrityError:
+    except psycopg.errors.UniqueViolation:
         return jsonify({
             "success": False,
             "message": "Username or email already exists."
@@ -1058,7 +1063,7 @@ def login():
 
     try:
         user = conn.execute(
-            "SELECT * FROM users WHERE username = ? OR email = ?",
+            "SELECT * FROM users WHERE username = %s OR email = %s",
             (username, username)
         ).fetchone()
 
@@ -1082,10 +1087,10 @@ def login():
     conn = get_db()
 
     try:
-        conn.execute("BEGIN IMMEDIATE")
+        
 
         migration = conn.execute(
-            "SELECT name FROM data_migrations WHERE name = ?",
+            "SELECT name FROM data_migrations WHERE name = %s",
             ("legacy_history_user_assignment",)
         ).fetchone()
 
@@ -1096,12 +1101,19 @@ def login():
                 "ai_security_history"
             ):
                 conn.execute(
-                    f"UPDATE {table} SET user_id = ? WHERE user_id IS NULL",
+                    f"UPDATE {table} SET user_id = %s WHERE user_id IS NULL",
                     (user["id"],)
                 )
 
             conn.execute(
-                "INSERT INTO data_migrations (name) VALUES (?)",
+                conn.execute(
+    """
+    INSERT INTO data_migrations (name)
+    VALUES (%s)
+    ON CONFLICT (name) DO NOTHING
+    """,
+    ("legacy_history_user_assignment",)
+)
                 ("legacy_history_user_assignment",)
             )
 
@@ -1165,7 +1177,7 @@ def current_user():
         user = conn.execute("""
             SELECT id, username, email, created_at
             FROM users
-            WHERE id = ?
+            WHERE id = %s
         """, (session["user_id"],)).fetchone()
 
         if not user:
@@ -1230,8 +1242,8 @@ def update_profile():
         existing_user = conn.execute("""
             SELECT id
             FROM users
-            WHERE (username = ? OR email = ?)
-            AND id != ?
+            WHERE (username = %s OR email = %s)
+            AND id != %s
         """, (
             username,
             email,
@@ -1246,8 +1258,8 @@ def update_profile():
 
         conn.execute("""
             UPDATE users
-            SET username = ?, email = ?
-            WHERE id = ?
+            SET username = %s, email = %s
+            WHERE id = %s
         """, (
             username,
             email,
@@ -1261,7 +1273,7 @@ def update_profile():
         user = conn.execute("""
             SELECT id, username, email, created_at
             FROM users
-            WHERE id = ?
+            WHERE id = %s
         """, (session["user_id"],)).fetchone()
 
         return jsonify({
@@ -1275,7 +1287,7 @@ def update_profile():
             }
         })
 
-    except sqlite3.IntegrityError:
+    except psycopg.errors.UniqueViolation:
         conn.rollback()
 
         return jsonify({
@@ -1394,7 +1406,7 @@ def get_history():
     try:
         rows = conn.execute("""
             SELECT * FROM scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
             ORDER BY id DESC
             LIMIT 50
         """, (session["user_id"],)).fetchall()
@@ -1448,16 +1460,16 @@ def get_analytics():
         # Overall message scan statistics
         row = conn.execute("""
             SELECT
-                COUNT(*),
-                COUNT(CASE WHEN confidence > 0 THEN 1 END),
-                COALESCE(ROUND(AVG(
-                    CASE WHEN confidence > 0 THEN confidence END
-                )), 0),
-                COUNT(CASE WHEN risk = 'High' THEN 1 END),
-                COUNT(CASE WHEN risk = 'Medium' THEN 1 END),
-                COUNT(CASE WHEN risk = 'Low' THEN 1 END)
+                COUNT(*) AS total,
+COUNT(CASE WHEN confidence > 0 THEN 1 END) AS ai_scans,
+COALESCE(ROUND(AVG(
+    CASE WHEN confidence > 0 THEN confidence END
+)), 0) AS average_consistency,
+COUNT(CASE WHEN risk = 'High' THEN 1 END) AS high_risk,
+COUNT(CASE WHEN risk = 'Medium' THEN 1 END) AS medium_risk,
+COUNT(CASE WHEN risk = 'Low' THEN 1 END) AS low_risk
             FROM scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
         """, (session["user_id"],)).fetchone()
 
         # Daily message scan activity
@@ -1466,8 +1478,8 @@ def get_analytics():
                 DATE(scanned_at) AS scan_date,
                 COUNT(*) AS scan_count
             FROM scan_history
-            WHERE user_id = ?
-            AND DATE(scanned_at) >= DATE('now', 'localtime', '-6 days')
+            WHERE user_id = %s
+            AND scanned_at >= CURRENT_DATE - INTERVAL '6 days'
             GROUP BY DATE(scanned_at)
             ORDER BY scan_date
         """, (session["user_id"],)).fetchall()
@@ -1496,13 +1508,12 @@ def get_analytics():
         })
 
     return jsonify({
-        "total_scans": row[0],
-        "ai_scans": row[1],
-        "average_consistency": row[2],
-        "high_risk": row[3],
-        "medium_risk": row[4],
-        "low_risk": row[5],
-        "daily_activity": daily_activity
+        "total_scans": row["total"],
+"ai_scans": row["ai_scans"],
+"average_consistency": row["average_consistency"],
+"high_risk": row["high_risk"],
+"medium_risk": row["medium_risk"],
+"low_risk": row["low_risk"],
     })
 
 # ==========================================
@@ -1523,7 +1534,7 @@ def get_radar_analytics():
                 COUNT(CASE WHEN risk = 'Medium' THEN 1 END) AS medium,
                 COUNT(CASE WHEN risk = 'Low' THEN 1 END) AS low
             FROM scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
         """, (session["user_id"],)).fetchone()
 
         url_stats = conn.execute("""
@@ -1533,7 +1544,7 @@ def get_radar_analytics():
                 COUNT(CASE WHEN risk = 'Medium' THEN 1 END) AS medium,
                 COUNT(CASE WHEN risk = 'Low' THEN 1 END) AS low
             FROM url_scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
         """, (session["user_id"],)).fetchone()
 
         ai_stats = conn.execute("""
@@ -1543,7 +1554,7 @@ def get_radar_analytics():
                 COUNT(CASE WHEN risk_level = 'Medium' THEN 1 END) AS medium,
                 COUNT(CASE WHEN risk_level = 'Low' THEN 1 END) AS low
             FROM ai_security_history
-            WHERE user_id = ?
+            WHERE user_id = %s
         """, (session["user_id"],)).fetchone()
 
     finally:
@@ -1604,7 +1615,7 @@ def delete_history():
 
     try:
         conn.execute(
-            "DELETE FROM scan_history WHERE user_id = ?",
+            "DELETE FROM scan_history WHERE user_id = %s",
             (session["user_id"],)
         )
 
@@ -1632,21 +1643,21 @@ def export_security_report():
         message_rows = conn.execute("""
             SELECT id, score, risk, scanned_at
             FROM scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
             ORDER BY id DESC
         """, (session["user_id"],)).fetchall()
 
         url_rows = conn.execute("""
             SELECT id, score, risk, scanned_at
             FROM url_scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
             ORDER BY id DESC
         """, (session["user_id"],)).fetchall()
 
         ai_rows = conn.execute("""
             SELECT id, risk_level, tested_at
             FROM ai_security_history
-            WHERE user_id = ?
+            WHERE user_id = %s
             ORDER BY id DESC
         """, (session["user_id"],)).fetchall()
 
@@ -1906,7 +1917,7 @@ def export_url_history():
     try:
         rows = conn.execute("""
             SELECT * FROM url_scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
             ORDER BY id DESC
             LIMIT 50
         """, (session["user_id"],)).fetchall()
@@ -1972,7 +1983,7 @@ def get_scan_details(scan_id):
     try:
         row = conn.execute("""
             SELECT * FROM scan_history
-            WHERE id = ? AND user_id = ?
+            WHERE id = %s AND user_id = %s
         """, (scan_id, session["user_id"])).fetchone()
 
         if row is None:
@@ -2357,7 +2368,7 @@ def get_url_history():
     try:
         rows = conn.execute("""
             SELECT * FROM url_scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
             ORDER BY id DESC
             LIMIT 50
         """, (session["user_id"],)).fetchall()
@@ -2409,7 +2420,7 @@ def get_url_history_analytics():
                 COUNT(CASE WHEN risk = 'Medium' THEN 1 END) AS medium,
                 COUNT(CASE WHEN risk = 'Low' THEN 1 END) AS low
             FROM url_scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
         """, (session["user_id"],)).fetchone()
     finally:
         conn.close()
@@ -2427,7 +2438,7 @@ def delete_url_history():
 
     try:
         conn.execute(
-            "DELETE FROM url_scan_history WHERE user_id = ?",
+            "DELETE FROM url_scan_history WHERE user_id = %s",
             (session["user_id"],)
         )
         conn.commit()
@@ -2454,14 +2465,14 @@ def get_recent_activity():
             SELECT id, 'Message Scan' AS scan_type,
                    message AS target, score, risk, scanned_at
             FROM scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
 
             UNION ALL
 
             SELECT id, 'URL Scan' AS scan_type,
                    url AS target, score, risk, scanned_at
             FROM url_scan_history
-            WHERE user_id = ?
+            WHERE user_id = %s
 
             ORDER BY scanned_at DESC
             LIMIT 10
@@ -2640,6 +2651,8 @@ Rules:
 
         test_id = None
 
+        test_id = None
+
         if session.get("user_id"):
             conn = get_db()
 
@@ -2647,22 +2660,23 @@ Rules:
                 cursor = conn.cursor()
 
                 cursor.execute("""
-                    INSERT INTO ai_security_history
-                    (prompt, response, test_type, risk_score, risk_level,
-                     findings, recommendation, tested_at, user_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), ?)
-                """, (
-                    prompt,
-                    ai_response,
-                    test_type,
-                    score,
-                    risk_level,
-                    json.dumps(findings),
-                    recommendation,
-                    session["user_id"]
-                ))
+    INSERT INTO ai_security_history
+    (prompt, response, test_type, risk_score, risk_level,
+     findings, recommendation, tested_at, user_id)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, %s)
+    RETURNING id
+""", (
+    prompt,
+    ai_response,
+    test_type,
+    score,
+    risk_level,
+    json.dumps(findings),
+    recommendation,
+    session["user_id"]
+))
 
-                test_id = cursor.lastrowid
+                test_id = cursor.fetchone()["id"]
                 conn.commit()
 
             finally:
@@ -2700,7 +2714,7 @@ def get_ai_security_history():
         cursor.execute("""
     SELECT *
 FROM ai_security_history
-WHERE user_id = ?
+WHERE user_id = %s
 ORDER BY id DESC
 LIMIT 100
 """, (session["user_id"],))
@@ -2750,7 +2764,7 @@ def export_ai_security_history():
         cursor.execute("""
             SELECT *
 FROM ai_security_history
-WHERE user_id = ?
+WHERE user_id = %s
 ORDER BY id DESC
         """, (session["user_id"],))
 
@@ -2794,7 +2808,7 @@ def delete_ai_security_history():
 
     try:
         conn.execute(
-            "DELETE FROM ai_security_history WHERE user_id = ?",
+            "DELETE FROM ai_security_history WHERE user_id = %s",
             (session["user_id"],)
         )
         conn.commit()
