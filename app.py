@@ -92,6 +92,15 @@ app.config.update(
         os.getenv("COOKIE_SECURE", "false").lower() == "true"
     )
 )
+@app.errorhandler(429)
+def handle_rate_limit(error):
+    response = jsonify({
+        "success": False,
+        "error": "rate_limit_exceeded",
+        "message": "Too many requests. Please wait before trying again."
+    })
+    response.status_code = 429
+    return response
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
