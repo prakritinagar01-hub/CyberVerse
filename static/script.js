@@ -2612,7 +2612,7 @@ if (window.authStatusReady) {
 }
 
 
-    if (!historyBox) return;
+    if (!historyBox && !document.getElementById("overviewAiTests")) return;
     
 
     try {
