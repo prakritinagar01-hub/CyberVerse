@@ -438,6 +438,21 @@
             <span class="overview-stat-icon">🤖</span>
             <p>AI Security Tests</p>
             <strong id="overviewAiTests">—</strong>
+            <script>
+document.addEventListener("DOMContentLoaded", async () => {
+    try {
+        const response = await fetch("/api/ai-security-history");
+        const data = await response.json();
+
+        if (response.ok && data.success) {
+            document.getElementById("overviewAiTests").textContent =
+                data.total ?? data.history.length;
+        }
+    } catch (error) {
+        console.error("AI Tests count error:", error);
+    }
+});
+</script>
             <small>AI response audits</small>
         </article>
 
