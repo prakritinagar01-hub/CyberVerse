@@ -2616,7 +2616,9 @@ if (window.authStatusReady) {
     
 
     try {
-        historyBox.innerHTML = "<p>Loading AI security history...</p>";
+        if (historyBox) {
+    historyBox.innerHTML = "<p>Loading AI security history...</p>";
+}
 
         const data = await fetch("/api/ai-security-history");
 
@@ -2639,6 +2641,7 @@ if (window.authStatusReady) {
 
 if (overviewAiTests) {
     overviewAiTests.textContent = total;
+    
 }
 
         const high = records.filter(item =>
@@ -2680,8 +2683,10 @@ if (overviewAiTests) {
     } catch (error) {
         console.error("AI Security History Error:", error);
 
-        historyBox.innerHTML =
-            "<p>Could not load AI security history. Please refresh.</p>";
+        if (historyBox) {
+    historyBox.innerHTML =
+        "<p>Could not load AI security history. Please refresh.</p>";
+}
     }
 }
 
