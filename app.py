@@ -1106,7 +1106,6 @@ def login():
                 )
 
             conn.execute(
-                conn.execute(
     """
     INSERT INTO data_migrations (name)
     VALUES (%s)
@@ -1114,9 +1113,6 @@ def login():
     """,
     ("legacy_history_user_assignment",)
 )
-                ("legacy_history_user_assignment",)
-            )
-
         conn.commit()
 
     except Exception:
